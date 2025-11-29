@@ -1,0 +1,42 @@
+name: btsm
+description: "A new Flutter project."
+publish_to: "none"
+
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.9.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  collection: 1.19.1
+  flutter_map: 8.2.1
+  latlong2: 0.9.1
+  flutter_map_mbtiles: 1.0.4
+  path_provider: 2.1.5
+  cupertino_icons: 1.0.8
+  flutter_blue_plus: 1.36.3
+  permission_handler: 12.0.1
+  turf: ^0.0.10
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 5.0.0
+  flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.1
+
+flutter_launcher_icons:
+  android: true
+  ios: true1
+  image_path: "assets/logo-2.png"
+
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/data/World_Seas_IHO_v3.json
+    - assets/data/ne_10m_coastline.json
+    - assets/data/ne_10m_admin_0_countries.json
+    # logo file is used by tools, no problem if not listed here
