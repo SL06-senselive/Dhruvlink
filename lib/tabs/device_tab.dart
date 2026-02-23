@@ -6,6 +6,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import '../widgets/device_header_card.dart';
 import '../utils/ble_decoders.dart' show GnssReading;
 import '../maritime_map_page.dart';
+import '../utils/satcom_decoders.dart';
+
 
 class DeviceTab extends StatelessWidget {
   const DeviceTab({
@@ -16,7 +18,8 @@ class DeviceTab extends StatelessWidget {
     required this.connected,
     required this.gnss,
     required this.gnssUuid,
-    this.gnssText, // NEW: decoded ASCII like "LAT:...,LON:...,ALT:..."
+    this.gnssText,
+    this.satcomLocationPayload, // NEW
     this.onReloadGnss,
   });
 
@@ -29,11 +32,17 @@ class DeviceTab extends StatelessWidget {
   final String? gnssText;  // NEW
 
   final VoidCallback? onReloadGnss;
+  final List<int>? satcomLocationPayload;
 
   @override
   Widget build(BuildContext context) {
     // Parse priority: 1) gnssText, 2) fallback GnssReading
-    final parsed = _parseGnss(gnssText, gnss);
+    final parsed = _parseGnss(satcomLocationPayload,gnssText, gnss);
+    final bool isSatcom =
+        satcomLocationPayload != null && satcomLocationPayload!.length == 14;
+
+
+
 
     final theme = Theme.of(context);
     final latDec = parsed.latStr ?? '—';
@@ -137,15 +146,52 @@ class DeviceTab extends StatelessWidget {
                   value: altStr,
                 ),
 
-                if (gnssUuid != null) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    gnssUuid.toString(),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                const SizedBox(height: 12),
+
+                _pillMetric(
+                  context,
+                  icon: Icons.explore,
+                  label: 'Heading',
+                  value: parsed.headingStr ?? '—',
+                ),
+
+                const SizedBox(height: 8),
+
+                _pillMetric(
+                  context,
+                  icon: Icons.speed,
+                  label: 'Speed',
+                  value: parsed.speedStr ?? '—',
+                ),
+
+                const SizedBox(height: 8),
+
+                _pillMetric(
+                  context,
+                  icon: Icons.schedule,
+                  label: 'Timestamp (UTC)',
+                  value: parsed.timeStr ?? '—',
+                ),
+
+
+                // if (gnssUuid != null) ...[
+                //   const SizedBox(height: 10),
+                //   Text(
+                //     gnssUuid.toString(),
+                //     style: theme.textTheme.labelSmall?.copyWith(
+                //       color: theme.colorScheme.onSurfaceVariant,
+                //     ),
+                //   ),
+                // ],
+                const SizedBox(height: 10),
+                Text(
+                  isSatcom ? 'a032' : 'a031',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
                   ),
-                ],
+                ),
+
               ],
             ),
           ),
@@ -296,7 +342,24 @@ class DeviceTab extends StatelessWidget {
   // ====== parsing ======
 
   /// Parses "LAT:xx,LON:yy,ALT:zz" string if provided; else falls back to GnssReading.
-  _ParsedGnss _parseGnss(String? ascii, GnssReading? fallback) {
+  _ParsedGnss _parseGnss(List<int>? satcomPayload, String? ascii, GnssReading? fallback) {
+    // ---- 1) SatCom 14-byte payload ----
+    if (satcomPayload != null && satcomPayload.length == 14) {
+      try {
+        final loc = decodeSatcomLocation(satcomPayload);
+        return _ParsedGnss(
+          lat: loc.latitude,
+          lon: loc.longitude,
+          latStr: loc.latitude.toStringAsFixed(7),
+          lonStr: loc.longitude.toStringAsFixed(7),
+          headingStr: '${loc.headingDeg.toStringAsFixed(1)}°',
+          speedStr: '${loc.speedKnots.toStringAsFixed(1)} kn',
+          timeStr: loc.timestampUtc.toIso8601String(),
+        );
+      } catch (_) {}
+    }
+
+    // ---- 2) ASCII fallback ----
     if (ascii != null && ascii.trim().isNotEmpty) {
       final r = RegExp(
         r'LAT\s*:\s*([+-]?\d+(?:\.\d+)?)\s*,\s*LON\s*:\s*([+-]?\d+(?:\.\d+)?)\s*,\s*ALT\s*:\s*([+-]?\d+(?:\.\d+)?)',
@@ -337,7 +400,9 @@ class DeviceTab extends StatelessWidget {
 
 class _ParsedGnss {
   final double? lat, lon, alt;
-  final String? latStr, lonStr, altStr;
-  const _ParsedGnss({this.lat, this.lon, this.alt, this.latStr, this.lonStr, this.altStr});
+  final String? latStr, lonStr, altStr , headingStr,speedStr , timeStr;
+  const _ParsedGnss({this.lat, this.lon, this.alt, this.latStr, this.lonStr, this.altStr, this.headingStr,
+    this.speedStr,
+    this.timeStr,});
   factory _ParsedGnss.empty() => const _ParsedGnss();
 }

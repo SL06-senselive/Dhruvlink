@@ -216,7 +216,7 @@ class DiagnosticsTab extends StatelessWidget {
           if (n != null) {
             // n is in millivolts (e.g. 3700) -> show as volts (3.7 V)
             final volts = n / 1000.0;
-            final s = volts.toStringAsFixed(1); // 3.7
+            final s = volts.toString(); // 3.7
             return _UiValue.big('$s V', copyText: '$s V');
           }
           return _UiValue.big(asStr, copyText: asStr);
@@ -225,7 +225,7 @@ class DiagnosticsTab extends StatelessWidget {
         final n = _leInt(bytes);
         if (n != null) {
           final volts = n / 1000.0;
-          final s = volts.toStringAsFixed(1);
+          final s = volts.toString();
           return _UiValue.big('$s V', copyText: '$s V');
         }
         return _UiValue.code(_hex(bytes));

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:flutter/foundation.dart';
 
 import 'utils/ble_decoders.dart' show GnssReading, parseGnssLlaTime; // fallback only
 import 'models/char_tile_data.dart';
@@ -69,6 +70,28 @@ class _BleSessionPageState extends State<BleSessionPage> {
   // Tabs: 0 = Diagnostics, 1 = Device, 2 = Config, 3 = Notifications
   int _navIndex = 1;
 
+  Timer? _uiCoalesceTimer;
+  bool _uiDirty = false;
+
+  void _markUiDirty() {
+    if (!mounted) return;
+
+    // already scheduled -> do nothing
+    if (_uiDirty) return;
+
+    _uiDirty = true;
+    _uiCoalesceTimer ??= Timer(const Duration(milliseconds: 200), () {
+      _uiCoalesceTimer = null;
+      if (!mounted) return;
+
+      _uiDirty = false;
+      setState(() {});
+    });
+  }
+
+
+
+
   // --------------------------- Tiles & Data ---------------------------------
   // Keyed as "service::char"
   final Map<String, CharTileData> _tiles = {};
@@ -79,6 +102,9 @@ class _BleSessionPageState extends State<BleSessionPage> {
   // GNSS
   GnssReading? _gnssReading; // fallback (kept)
   CharTileData? _gnssTile;
+
+  List<int>? _satcomLocationPayload;
+
 
   // GNSS ascii sentence support
   String? _gnssAscii; // last parsed "LAT:...,LON:...,ALT:..."
@@ -126,6 +152,24 @@ class _BleSessionPageState extends State<BleSessionPage> {
 
   static bool _suffix(Guid u, String last4) => _charSuffix4(u) == last4;
 
+
+  void _onSatcomLocation(CharTileData t, List<int> v) {
+    if (v.isEmpty) return;
+
+    // Handle MTU chunking if needed
+    if (v.length != 14) {
+      _log('SatCom payload ignored (len=${v.length})');
+      return;
+    }
+
+    _satcomLocationPayload = List<int>.from(v);
+    _log('SatCom location payload received');
+
+    if (!mounted) return;
+    _markUiDirty();
+  }
+
+
   // GNSS value handler: decode ASCII "LAT:..,LON:..,ALT:.."
   void _onGnssValue(CharTileData t, List<int> v) {
     final chunk = String.fromCharCodes(v)
@@ -142,15 +186,16 @@ class _BleSessionPageState extends State<BleSessionPage> {
       // keep only tail after the match so buffer doesn't grow forever
       _gnssBuf = _gnssBuf.substring(m.end);
       if (!mounted) return;
-      _safeSet(() {}); // refresh UI
+      _markUiDirty();
     }
 
     // optional: still support your old binary format if firmware sometimes sends it
     final fix = parseGnssLlaTime(v);
     if (fix != null) {
-      if (!mounted) return;
-      _safeSet(() => _gnssReading = fix);
+      _gnssReading = fix;
+      _markUiDirty();
     }
+
   }
 
   late final List<CharSpec> _specs = [
@@ -195,6 +240,17 @@ class _BleSessionPageState extends State<BleSessionPage> {
       onValue: _onGnssValue,
     ),
 
+    // SatCom Location Payload (14 bytes)
+    CharSpec(
+      match: (u) => _suffix(u, 'a032'), // <-- replace if UUID differs
+      label: 'SatCom Location',
+      autoNotify: true,
+      switchToNotificationsOnEvent: true,
+      watchInNotifications: true,
+      onValue: _onSatcomLocation,
+    ),
+
+
     // Debug stream quick-watch
     CharSpec(match: (u) => _suffix(u, 'a001'), label: 'A001', autoNotify: true, watchInNotifications: true),
     CharSpec(match: (u) => _suffix(u, 'a002'), label: 'A002', autoNotify: true, watchInNotifications: true),
@@ -228,7 +284,9 @@ class _BleSessionPageState extends State<BleSessionPage> {
     _connSub = widget.device.connectionState.listen((s) {
       if (!mounted) return;
       _log('state -> $s (userDisconnect=$_userDisconnect)');
-      _safeSet(() => _connState = s);
+      _connState = s;
+      _markUiDirty();
+
 
       if (s == BluetoothConnectionState.connected) {
         _retries = 0;
@@ -258,6 +316,8 @@ class _BleSessionPageState extends State<BleSessionPage> {
       t.sub?.cancel();
     }
     _notifyCtrl.close();
+    _uiCoalesceTimer?.cancel();
+    _uiCoalesceTimer = null;
     super.dispose();
   }
 
@@ -629,10 +689,10 @@ class _BleSessionPageState extends State<BleSessionPage> {
     if (_connState != BluetoothConnectionState.connected) return;
     try {
       final v = await t.characteristic.read();
-      _safeSet(() {
-        t.lastValue = v;
-        t.lastUpdated = DateTime.now();
-      });
+      t.lastValue = v;
+      t.lastUpdated = DateTime.now();
+      _markUiDirty();
+
       if (v.isNotEmpty) {
         _charTexts[t.characteristic.uuid] = _decodeAscii(v);
       }
@@ -709,13 +769,14 @@ class _BleSessionPageState extends State<BleSessionPage> {
       if (t.canRead) {
         try {
           final v = await t.characteristic.read();
-          _safeSet(() {
-            t.lastValue = v;
-            t.lastUpdated = DateTime.now();
-            if (t.label == 'GNSS Data') {
-              _onGnssValue(t, v);
-            }
-          });
+          t.lastValue = v;
+          t.lastUpdated = DateTime.now();
+          if (t.label == 'GNSS Data') {
+            _onGnssValue(t, v);
+          }
+          _markUiDirty();
+
+
           if (v.isNotEmpty) {
             _charTexts[t.characteristic.uuid] = _decodeAscii(v);
           }
@@ -742,10 +803,11 @@ class _BleSessionPageState extends State<BleSessionPage> {
       if (!mounted) return;
       _log('NOTIFY ${t.characteristic.uuid} [${spec.label}] len=${bytes.length}');
 
-      _safeSet(() {
-        t.lastValue = bytes;
-        t.lastUpdated = DateTime.now();
-      });
+      t.lastValue = bytes;
+      t.lastUpdated = DateTime.now();
+      _markUiDirty();
+
+
       if (bytes.isNotEmpty) {
         _charTexts[t.characteristic.uuid] = _decodeAscii(bytes);
       }
@@ -756,8 +818,11 @@ class _BleSessionPageState extends State<BleSessionPage> {
       if (_connState == BluetoothConnectionState.connected &&
           spec.switchToNotificationsOnEvent &&
           _navIndex != 3) {
-        _safeSet(() => _navIndex = 3);
+        _navIndex = 3;
+        _markUiDirty();
+
       }
+
     });
 
     try {
@@ -775,10 +840,10 @@ class _BleSessionPageState extends State<BleSessionPage> {
     if (t.canRead) {
       try {
         final v = await t.characteristic.read();
-        _safeSet(() {
-          t.lastValue = v;
-          t.lastUpdated = DateTime.now();
-        });
+        t.lastValue = v;
+        t.lastUpdated = DateTime.now();
+        _markUiDirty();
+
         if (v.isNotEmpty) {
           _charTexts[t.characteristic.uuid] = _decodeAscii(v);
         }
@@ -883,10 +948,10 @@ class _BleSessionPageState extends State<BleSessionPage> {
         // keep _sosProcessing = true (button frozen) until it returns to 0
       }
 
-      _safeSet(() {
-        _sosStatus = code;
-        _sosStatusText = _mapSosStatus(code);
-      });
+      _sosStatus = code;
+      _sosStatusText = _mapSosStatus(code);
+      _markUiDirty();
+
       _log('SOS STATUS: raw="$raw" code=$code text=$_sosStatusText');
 
       // non-zero -> 0 means SOS cycle completed => unlock button
@@ -1148,6 +1213,7 @@ class _BleSessionPageState extends State<BleSessionPage> {
           gnss: _gnssReading, // fallback
           gnssUuid: gnssUuid,
           gnssText: _gnssAscii, // ASCII sentence
+          satcomLocationPayload: _satcomLocationPayload,
           onReloadGnss: (_connState == BluetoothConnectionState.connected && _gnssTile != null)
               ? () => _readTile(_gnssTile!)
               : null,
@@ -1179,6 +1245,8 @@ class _BleSessionPageState extends State<BleSessionPage> {
           gnss: _gnssReading,
           gnssUuid: gnssUuid,
           gnssText: _gnssAscii,
+          satcomLocationPayload: _satcomLocationPayload,
+
         );
     }
   }

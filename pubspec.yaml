@@ -16,7 +16,7 @@ dependencies:
   flutter_map_mbtiles: 1.0.4
   path_provider: 2.1.5
   cupertino_icons: 1.0.8
-  flutter_blue_plus: 1.36.3
+  flutter_blue_plus: 1.35.5
   permission_handler: 12.0.1
   turf: ^0.0.10
 
