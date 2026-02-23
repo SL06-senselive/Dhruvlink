@@ -304,8 +304,8 @@ class _BleSessionPageState extends State<BleSessionPage> {
     try {
       if (_connState != BluetoothConnectionState.connected) {
         await widget.device.connect(
-          timeout: const Duration(seconds: 12),
-          autoConnect: false,
+          timeout: const Duration(seconds: 15),
+          autoConnect: false
         );
         _log('connected');
       }
